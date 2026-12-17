@@ -13,6 +13,7 @@ export type MainSection =
   | 'support';
 
 export type WorkspaceSection =
+  | 'requests'
   | 'diary'
   | 'marketplace'
   | 'activity'
@@ -292,9 +293,10 @@ export interface AppNotification {
   titleHi: string;
   message: string;
   messageHi: string;
-  type: 'listing_updated' | 'bid_received' | 'bid_selected' | 'location_request' | 'support' | 'system';
+  type: 'listing_updated' | 'bid_received' | 'bid_selected' | 'location_request' | 'support' | 'system' | 'service_request';
   read: boolean;
   relatedListingId?: string;
+  relatedRequestId?: string;
   createdAt: string;
 }
 
@@ -342,4 +344,98 @@ export interface SupportTicket {
   status: 'open' | 'in_review' | 'resolved';
   createdAt: string;
   updatedAt: string;
+}
+
+// ---------------------------------------------------------------------------
+// Service Requests (PostgreSQL-backed): raise issue -> provider accepts
+// ---------------------------------------------------------------------------
+export type ServiceRequestStatus = 'PENDING' | 'ACCEPTED' | 'IN_PROGRESS' | 'COMPLETED' | 'CANCELLED';
+export type ServiceUrgency = 'NORMAL' | 'URGENT';
+export type QuoteStatus = 'NONE' | 'PROPOSED' | 'APPROVED' | 'REJECTED';
+
+export interface ServiceIssueType {
+  id: string;
+  slug: string;
+  name: string;
+  nameHi: string;
+}
+
+export interface ServiceCategoryOption extends ServiceIssueType {
+  issueTypes: ServiceIssueType[];
+}
+
+export interface LabelledOption<T extends string = string> {
+  value: T;
+  label: string;
+  labelHi: string;
+}
+
+export interface ServiceRequestMeta {
+  categories: ServiceCategoryOption[];
+  slots: LabelledOption[];
+  urgencies: LabelledOption<ServiceUrgency>[];
+  today: string;
+  maxDate: string;
+}
+
+export interface ServiceTimelineEvent {
+  type: string;
+  note: string | null;
+  actorName: string | null;
+  at: string;
+}
+
+export interface ServiceRequest {
+  id: string;
+  number: number;
+  code: string;
+  title: string;
+  description: string;
+  locality: string;
+  /** Only sent to the customer and the assigned provider. */
+  address: string | null;
+  preferredDate: string;
+  preferredSlot: string;
+  urgency: ServiceUrgency;
+  status: ServiceRequestStatus;
+  category: ServiceIssueType;
+  issueType: ServiceIssueType | null;
+  customer: { id: string; displayName: string; phone: string | null };
+  provider: { id: string; displayName: string; ratingAvg: number; ratingCount: number; phone: string | null } | null;
+  quote: { amount: number | null; note: string | null; status: QuoteStatus };
+  notifiedCount: number | null;
+  timeline: ServiceTimelineEvent[];
+  acceptedAt: string | null;
+  startedAt: string | null;
+  completedAt: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ServiceRequestsOverview {
+  me: {
+    id: string;
+    displayName: string;
+    accountType: 'USER' | 'PROVIDER';
+    locality: string;
+    isAvailable: boolean;
+    categories: ServiceIssueType[];
+  };
+  requests: ServiceRequest[];
+  incoming: ServiceRequest[];
+  jobs: ServiceRequest[];
+}
+
+export interface NewServiceRequestInput {
+  categoryId: string;
+  issueTypeId?: string;
+  title?: string;
+  description: string;
+  address: string;
+  locality: string;
+  preferredDate: string;
+  preferredSlot: string;
+  urgency: ServiceUrgency;
 }

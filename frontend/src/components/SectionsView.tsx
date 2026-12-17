@@ -490,7 +490,8 @@ export const ServiceSecurityView: React.FC<{
   onOpenProfile: (u: UserPublicProfile) => void;
   onPostNeed: () => void;
   onBookOrEnquire: (provider: UserPublicProfile) => void;
-}> = ({ kind, lang, users, onOpenProfile, onPostNeed, onBookOrEnquire }) => {
+  onRaiseIssue?: () => void;
+}> = ({ kind, lang, users, onOpenProfile, onPostNeed, onBookOrEnquire, onRaiseIssue }) => {
   const [localityQuery, setLocalityQuery] = useState('');
   const [categoryQuery, setCategoryQuery] = useState('');
 
@@ -526,13 +527,24 @@ export const ServiceSecurityView: React.FC<{
           </h2>
         </div>
 
-        <button
-          type="button"
-          onClick={onPostNeed}
-          className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0D3B2E] text-white text-sm font-medium hover:bg-[#114232]"
-        >
-          {lang === 'hi' ? 'आवश्यकता पोस्ट करें (Post a Need)' : 'Post a Need'}
-        </button>
+        <div className="flex flex-wrap gap-2">
+          {kind === 'service' && onRaiseIssue && (
+            <button
+              type="button"
+              onClick={onRaiseIssue}
+              className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0F766E] text-white text-sm font-medium hover:bg-[#0D9488]"
+            >
+              {lang === 'hi' ? 'समस्या दर्ज करें (Raise an Issue)' : 'Raise an Issue'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onPostNeed}
+            className="min-h-[44px] px-4 py-2 rounded-xl bg-[#0D3B2E] text-white text-sm font-medium hover:bg-[#114232]"
+          >
+            {lang === 'hi' ? 'आवश्यकता पोस्ट करें (Post a Need)' : 'Post a Need'}
+          </button>
+        </div>
       </div>
 
       {/* Search Filters */}

@@ -13,8 +13,12 @@ import type {
   ProfileComment,
   ProfileLike,
   ProfileShare,
+  NewServiceRequestInput,
   ReportRecord,
   Review,
+  ServiceRequest,
+  ServiceRequestMeta,
+  ServiceRequestsOverview,
   SupportTicket,
   UserPrivateInfo,
   UserPublicProfile,
@@ -281,7 +285,7 @@ return apiJson(`/api/demo/comments/${encodeURIComponent(id)}?actorId=${encodeURI
 export async function createShareAction(mode: AppMode, actorId: string, targetUser: UserPublicProfile, caption: string) {
 return apiJson(`/api/demo/profiles/${encodeURIComponent(targetUser.uid)}/shares`, {
       method: 'POST',
-      body: JSON.stringify({ actorId, caption, shareUrl }),
+      body: JSON.stringify({ actorId, caption }),
     });
 }
 
@@ -434,3 +438,45 @@ return apiJson<ReportRecord>(`/api/demo/moderation/reports/${encodeURIComponent(
       body: JSON.stringify({ actorId, status }),
     });
 }
+
+// ---------------------------------------------------------------------------
+// Service Requests (PostgreSQL via Prisma)
+// ---------------------------------------------------------------------------
+const SR = '/api/service-requests';
+
+export function fetchServiceRequestMeta() {
+  return apiJson<ServiceRequestMeta>(`${SR}/meta`);
+}
+
+export function fetchServiceRequestsOverview(actorId: string) {
+  return apiJson<ServiceRequestsOverview>(`${SR}/overview?actorId=${encodeURIComponent(actorId)}`);
+}
+
+/** Live "something changed" signals for this account (Server-Sent Events). */
+export function subscribeServiceRequestEvents(actorId: string, onChange: () => void): () => void {
+  const source = new EventSource(`${SR}/stream?actorId=${encodeURIComponent(actorId)}`);
+  source.addEventListener('service-request', onChange);
+  return () => source.close();
+}
+
+export function createServiceRequestAction(actorId: string, input: NewServiceRequestInput) {
+  return apiJson<ServiceRequest>(SR, { method: 'POST', body: JSON.stringify({ actorId, ...input }) });
+}
+
+function requestAction(actorId: string, id: string, action: string, body: Record<string, unknown> = {}) {
+  return apiJson<ServiceRequest>(`${SR}/${encodeURIComponent(id)}/${action}`, {
+    method: 'POST',
+    body: JSON.stringify({ actorId, ...body }),
+  });
+}
+
+export const acceptServiceRequestAction = (actorId: string, id: string) => requestAction(actorId, id, 'accept');
+export const declineServiceRequestAction = (actorId: string, id: string) => requestAction(actorId, id, 'decline');
+export const proposeQuoteAction = (actorId: string, id: string, amount: number, note: string) =>
+  requestAction(actorId, id, 'quote', { amount, note });
+export const respondQuoteAction = (actorId: string, id: string, approve: boolean) =>
+  requestAction(actorId, id, 'quote/respond', { approve });
+export const startServiceJobAction = (actorId: string, id: string) => requestAction(actorId, id, 'start');
+export const completeServiceJobAction = (actorId: string, id: string) => requestAction(actorId, id, 'complete');
+export const cancelServiceRequestAction = (actorId: string, id: string, reason: string) =>
+  requestAction(actorId, id, 'cancel', { reason });

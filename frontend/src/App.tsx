@@ -20,8 +20,10 @@ import type {
 import {
   createDiaryEntryAction,
   fetchDataset,
+  subscribeServiceRequestEvents,
   type AppDataset,
 } from './services/dataClient';
+import { ServiceRequestsView } from './components/ServiceRequestsView';
 import { AuthGateModal } from './components/AuthGateModal';
 import { DiaryView } from './components/DiaryView';
 import { MarketplaceView } from './components/MarketplaceView';
@@ -67,6 +69,7 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [inspectedProfile, setInspectedProfile] = useState<UserPublicProfile | null>(null);
+  const [serviceRequestsVersion, setServiceRequestsVersion] = useState(0);
 
   const activeActorId = demoActorId;
 
@@ -83,6 +86,15 @@ export default function App() {
   }, [mode, activeActorId]);
 
   useEffect(() => { setLoading(true); void refreshData(); }, [refreshData]);
+
+  // Live service-request updates (new job for a provider, "accepted" for a customer).
+  useEffect(() => {
+    if (!activeActorId) return;
+    return subscribeServiceRequestEvents(activeActorId, () => {
+      setServiceRequestsVersion((v) => v + 1);
+      void refreshData();
+    });
+  }, [activeActorId, refreshData]);
 
   // Support voluntary profile link (?profile=uid)
   useEffect(() => {
@@ -221,6 +233,7 @@ export default function App() {
             <div className="hidden md:flex items-center gap-1 p-0.5 bg-[#FAF8F4] border border-[#0D3B2E]/15 rounded-lg">
               {(
                 [
+                  ['requests', t(lang, 'wsRequests')],
                   ['diary', t(lang, 'wsDiary')],
                   ['marketplace', t(lang, 'wsMarketplace')],
                   ['activity', t(lang, 'wsActivity')],
@@ -277,6 +290,7 @@ export default function App() {
                 ['information', 'INFORMATION'],
                 ['news', t(lang, 'navNews')],
                 ['support', 'HELP & SUPPORT'],
+                ['requests', t(lang, 'wsRequests')],
                 ['diary', t(lang, 'wsDiary')],
                 ['marketplace', t(lang, 'wsMarketplace')],
                 ['activity', t(lang, 'wsActivity')],
@@ -340,6 +354,16 @@ export default function App() {
               />
             )}
 
+            {view === 'requests' && (
+              <ServiceRequestsView
+                lang={lang}
+                actorId={currentUser?.uid ?? null}
+                refreshKey={serviceRequestsVersion}
+                onOpenAuth={() => setAuthModalOpen(true)}
+                onChanged={refreshData}
+              />
+            )}
+
             {view === 'diary' && (
               <DiaryView
                 lang={lang}
@@ -379,6 +403,7 @@ export default function App() {
                   navigateTo('marketplace');
                 }}
                 onBookOrEnquire={handleBookFromCatalogue}
+                onRaiseIssue={() => navigateTo('requests')}
               />
             )}
 
@@ -510,6 +535,7 @@ export default function App() {
             <ul className="space-y-1.5">
               {(
                 [
+                  ['requests', t(lang, 'wsRequests')],
                   ['diary', t(lang, 'wsDiary')],
                   ['marketplace', t(lang, 'wsMarketplace')],
                   ['activity', t(lang, 'wsActivity')],
