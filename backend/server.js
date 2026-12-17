@@ -1,6 +1,9 @@
 import express from 'express';
 import { loadEnvFile } from 'node:process';
 try { loadEnvFile(new URL('./.env', import.meta.url)); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+const { prisma, isDbConfigured } = await import('./src/db.js');
+const { serviceRequestsRouter } = await import('./src/serviceRequests/router.js');
+const { listServiceNotifications, markServiceNotificationRead, syncServiceProfile } = await import('./src/serviceRequests/integration.js');
 const PORT = Number(process.env.PORT) || 3000;
 function todayIST() {
     const parts = new Intl.DateTimeFormat('en-CA', {
@@ -710,7 +713,21 @@ async function startServer() {
     // -------------------------------------------------------------------------
     // AI Routes (@google/genai server-side only)
     // -------------------------------------------------------------------------
-    app.get('/api/health', (_req, res) => res.json({ ok: true, storage: 'memory', mode: 'prototype' }));
+    app.get('/api/health', async (_req, res) => {
+        let database = 'not_configured';
+        if (isDbConfigured()) {
+            try {
+                await prisma.$queryRaw`SELECT 1`;
+                database = 'connected';
+            }
+            catch {
+                database = 'unreachable';
+            }
+        }
+        res.json({ ok: true, storage: 'memory', database, mode: 'prototype' });
+    });
+    // Service requests (PostgreSQL via Prisma): raise issue -> notify providers -> accept -> price -> complete
+    app.use('/api/service-requests', serviceRequestsRouter);
     app.post('/api/ai/image-search', (req, res) => {
         if (!req.body.imageBase64)
             return res.status(400).json({ error: 'Image payload is required.' });
@@ -731,7 +748,7 @@ async function startServer() {
         });
         res.json({ ok: true });
     });
-    app.get('/api/demo/bootstrap', (req, res) => {
+    app.get('/api/demo/bootstrap', async (req, res) => {
         const actorId = typeof req.query.actorId === 'string' ? req.query.actorId : undefined;
         const nowMs = Date.now();
         // Auto-expire any expired location shares
@@ -762,7 +779,8 @@ async function startServer() {
             ? demoStore.blocks.filter((b) => b.blockerId === actorId)
             : [];
         const myNotifications = actorId
-            ? demoStore.notifications.filter((n) => n.recipientId === actorId)
+            ? [...demoStore.notifications.filter((n) => n.recipientId === actorId), ...(await listServiceNotifications(actorId))]
+                .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
             : [];
         const myLocationShares = actorId
             ? demoStore.locationShares
@@ -832,6 +850,7 @@ async function startServer() {
         });
         if (!result)
             return res.status(404).json({ error: 'User not found.' });
+        await syncServiceProfile(targetUid, { servicePresence, locality });
         return res.json(result);
     });
     // Toggle device Nearby setting
@@ -1630,12 +1649,24 @@ async function startServer() {
         demoStore.blocks.splice(idx, 1);
         return res.json({ ok: true });
     });
-    app.post('/api/demo/notifications/:id/read', (req, res) => {
+    app.post('/api/demo/notifications/:id/read', async (req, res) => {
         const { id } = req.params;
         const { actorId } = req.body;
         const n = demoStore.notifications.find((x) => x.id === id);
-        if (!n)
+        if (!n) {
+            try {
+                const dbNotification = await markServiceNotificationRead(actorId, id);
+                if (dbNotification?.forbidden)
+                    return res.status(403).json({ error: 'Forbidden.' });
+                if (dbNotification)
+                    return res.json(dbNotification);
+            }
+            catch (err) {
+                console.error('[notifications]', err);
+                return res.status(503).json({ error: 'Database is not reachable.' });
+            }
             return res.status(404).json({ error: 'Not found.' });
+        }
         if (n.recipientId !== actorId)
             return res.status(403).json({ error: 'Forbidden.' });
         n.read = true;

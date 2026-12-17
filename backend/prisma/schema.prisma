@@ -1,0 +1,227 @@
+// LIFE — YOUR LIFE · Service Request module (PostgreSQL via Prisma)
+//
+// Flow: a customer raises an issue -> matching, available providers are
+// dispatched a notification -> the first provider to accept is assigned ->
+// the customer is notified who is handling it -> price is coordinated via a
+// quote the customer approves -> job is started and completed.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum AccountType {
+  USER
+  PROVIDER
+}
+
+enum RequestStatus {
+  PENDING // raised, waiting for a provider to accept
+  ACCEPTED // a provider has taken the job
+  IN_PROGRESS // provider has started work on site
+  COMPLETED
+  CANCELLED
+}
+
+enum Urgency {
+  NORMAL
+  URGENT
+}
+
+enum QuoteStatus {
+  NONE // no price proposed yet ("price will be coordinated")
+  PROPOSED // provider sent a price, waiting for customer
+  APPROVED
+  REJECTED
+}
+
+enum DispatchStatus {
+  NOTIFIED // provider received the request
+  ACCEPTED // this provider won the job
+  DECLINED // provider passed on it
+  CLOSED // someone else accepted, or customer cancelled
+}
+
+enum NotificationType {
+  NEW_SERVICE_REQUEST
+  REQUEST_ACCEPTED
+  REQUEST_CANCELLED
+  QUOTE_PROPOSED
+  QUOTE_APPROVED
+  QUOTE_REJECTED
+  JOB_STARTED
+  JOB_COMPLETED
+}
+
+model User {
+  // Kept equal to the app's existing account ids (e.g. "demo_provider_a")
+  // so the current account switcher works against this table.
+  id           String      @id
+  displayName  String
+  phone        String?
+  accountType  AccountType
+  locality     String
+  // Provider is currently taking jobs (mirrors SERVICE "Present").
+  isAvailable  Boolean     @default(false)
+  ratingAvg    Float       @default(0)
+  ratingCount  Int         @default(0)
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+
+  categories       ProviderCategory[]
+  requestsRaised   ServiceRequest[]   @relation("CustomerRequests")
+  requestsAssigned ServiceRequest[]   @relation("ProviderRequests")
+  dispatches       RequestDispatch[]
+  events           RequestEvent[]
+  notifications    Notification[]
+
+  @@index([accountType, isAvailable])
+  @@map("users")
+}
+
+model ServiceCategory {
+  id        String   @id @default(cuid())
+  slug      String   @unique
+  name      String
+  nameHi    String
+  sortOrder Int      @default(0)
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+
+  issueTypes IssueType[]
+  providers  ProviderCategory[]
+  requests   ServiceRequest[]
+
+  @@map("service_categories")
+}
+
+// Common problem presets per category, e.g. Plumbing -> "Wash basin leakage".
+model IssueType {
+  id         String  @id @default(cuid())
+  categoryId String
+  slug       String
+  name       String
+  nameHi     String
+  sortOrder  Int     @default(0)
+  isActive   Boolean @default(true)
+
+  category ServiceCategory  @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  requests ServiceRequest[]
+
+  @@unique([categoryId, slug])
+  @@map("issue_types")
+}
+
+// Which categories a provider is skilled in (many-to-many).
+model ProviderCategory {
+  providerId String
+  categoryId String
+
+  provider User            @relation(fields: [providerId], references: [id], onDelete: Cascade)
+  category ServiceCategory @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+
+  @@id([providerId, categoryId])
+  @@index([categoryId])
+  @@map("provider_categories")
+}
+
+model ServiceRequest {
+  id            String        @id @default(cuid())
+  // Human-friendly reference shown in the UI as SR-1001, SR-1002...
+  number        Int           @unique @default(autoincrement())
+  customerId    String
+  categoryId    String
+  issueTypeId   String?
+  title         String
+  description   String
+  address       String
+  locality      String
+  preferredDate DateTime      @db.Date
+  preferredSlot String
+  urgency       Urgency       @default(NORMAL)
+  status        RequestStatus @default(PENDING)
+
+  providerId    String?
+  acceptedAt    DateTime?
+  startedAt     DateTime?
+  completedAt   DateTime?
+  cancelledAt   DateTime?
+  cancelReason  String?
+
+  // Whole rupees (INR). Null until the provider proposes a price.
+  quotedPrice   Int?
+  quoteNote     String?
+  quoteStatus   QuoteStatus   @default(NONE)
+
+  createdAt     DateTime      @default(now())
+  updatedAt     DateTime      @updatedAt
+
+  customer   User              @relation("CustomerRequests", fields: [customerId], references: [id])
+  provider   User?             @relation("ProviderRequests", fields: [providerId], references: [id])
+  category   ServiceCategory   @relation(fields: [categoryId], references: [id])
+  issueType  IssueType?        @relation(fields: [issueTypeId], references: [id])
+  dispatches RequestDispatch[]
+  events     RequestEvent[]
+  notifications Notification[]
+
+  @@index([customerId, createdAt])
+  @@index([providerId, status])
+  @@index([status, categoryId])
+  @@map("service_requests")
+}
+
+// One row per provider who was notified about a request.
+model RequestDispatch {
+  id          String         @id @default(cuid())
+  requestId   String
+  providerId  String
+  status      DispatchStatus @default(NOTIFIED)
+  notifiedAt  DateTime       @default(now())
+  respondedAt DateTime?
+
+  request  ServiceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  provider User           @relation(fields: [providerId], references: [id], onDelete: Cascade)
+
+  @@unique([requestId, providerId])
+  @@index([providerId, status])
+  @@map("request_dispatches")
+}
+
+// Append-only timeline of what happened to a request.
+model RequestEvent {
+  id        String   @id @default(cuid())
+  requestId String
+  actorId   String?
+  type      String // created | dispatched | accepted | declined | quote_proposed | quote_approved | quote_rejected | started | completed | cancelled
+  note      String?
+  createdAt DateTime @default(now())
+
+  request ServiceRequest @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  actor   User?          @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([requestId, createdAt])
+  @@map("request_events")
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  type        NotificationType
+  title       String
+  titleHi     String
+  message     String
+  messageHi   String
+  requestId   String?
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+
+  recipient User            @relation(fields: [recipientId], references: [id], onDelete: Cascade)
+  request   ServiceRequest? @relation(fields: [requestId], references: [id], onDelete: Cascade)
+
+  @@index([recipientId, createdAt])
+  @@map("notifications")
+}
